@@ -1,0 +1,42 @@
+[package]
+name = "midas"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# UI
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "wgpu"] }
+egui_dock = "0.18"
+egui_extras = { version = "0.33", features = ["all_loaders"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+anyhow = "1"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Async / networking
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+reqwest = { version = "0.12", features = ["json"] }
+url = "2"
+futures-util = "0.3"
+
+# Concurrency
+crossbeam-channel = "0.5"
+arc-swap = "1"
+
+# Platform-specific wgpu backends
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "27", features = ["metal"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu = { version = "27", features = ["dx12"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "27", features = ["vulkan"] }

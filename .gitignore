@@ -1,0 +1,19 @@
+/target
+*.log
+.env
+config.toml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+
+# Added by cargo
+#
+# already existing elements were commented out
+
+#/target
