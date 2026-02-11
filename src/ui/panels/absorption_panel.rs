@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use eframe::egui;
+use egui_extras::{Column, TableBuilder};
 
 use crate::engine::footprint::FootprintBar;
 use crate::theme::colors;
@@ -90,6 +91,17 @@ pub fn detect_absorption(
     clusters
 }
 
+/// Color for a strength value (0-100): low=dim text, mid=orange, high=green.
+fn strength_color(strength: f64) -> egui::Color32 {
+    if strength > 70.0 {
+        colors::BULLISH
+    } else if strength > 40.0 {
+        colors::ACCENT_PRIMARY
+    } else {
+        colors::TEXT_SECONDARY
+    }
+}
+
 /// Render the absorption lab panel.
 pub fn show_absorption_panel(ui: &mut egui::Ui, footprint_bars: &[FootprintBar]) {
     ui.spacing_mut().item_spacing.y = 4.0;
@@ -98,8 +110,9 @@ pub fn show_absorption_panel(ui: &mut egui::Ui, footprint_bars: &[FootprintBar])
         ui.label(
             egui::RichText::new("ABSORPTION LAB")
                 .monospace()
-                .size(10.0)
-                .color(colors::ACCENT_PRIMARY),
+                .size(colors::FONT_HEADER)
+                .color(colors::ACCENT_PRIMARY)
+                .strong(),
         );
     });
 
@@ -108,123 +121,178 @@ pub fn show_absorption_panel(ui: &mut egui::Ui, footprint_bars: &[FootprintBar])
     let clusters = detect_absorption(footprint_bars, 5.0);
 
     if clusters.is_empty() {
-        ui.centered_and_justified(|ui| {
+        ui.add_space(24.0);
+        ui.vertical_centered(|ui| {
             ui.label(
                 egui::RichText::new("No absorption patterns detected")
-                    .color(colors::TEXT_SECONDARY)
+                    .monospace()
+                    .size(colors::FONT_BODY)
+                    .color(colors::TEXT_SECONDARY),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Absorption requires high volume with balanced delta across multiple bars")
+                    .size(colors::FONT_TINY)
+                    .color(colors::TEXT_DISABLED)
                     .italics(),
             );
         });
         return;
     }
 
-    // Table header.
-    ui.horizontal(|ui| {
-        let w = ui.available_width();
-        ui.allocate_ui(egui::vec2(w * 0.2, 14.0), |ui| {
-            ui.label(
-                egui::RichText::new("Price")
-                    .monospace()
-                    .size(9.0)
-                    .color(colors::TEXT_SECONDARY),
-            );
-        });
-        ui.allocate_ui(egui::vec2(w * 0.2, 14.0), |ui| {
-            ui.label(
-                egui::RichText::new("Volume")
-                    .monospace()
-                    .size(9.0)
-                    .color(colors::TEXT_SECONDARY),
-            );
-        });
-        ui.allocate_ui(egui::vec2(w * 0.15, 14.0), |ui| {
-            ui.label(
-                egui::RichText::new("Delta")
-                    .monospace()
-                    .size(9.0)
-                    .color(colors::TEXT_SECONDARY),
-            );
-        });
-        ui.allocate_ui(egui::vec2(w * 0.15, 14.0), |ui| {
-            ui.label(
-                egui::RichText::new("Bars")
-                    .monospace()
-                    .size(9.0)
-                    .color(colors::TEXT_SECONDARY),
-            );
-        });
-        ui.allocate_ui(egui::vec2(w * 0.2, 14.0), |ui| {
-            ui.label(
-                egui::RichText::new("Strength")
-                    .monospace()
-                    .size(9.0)
-                    .color(colors::TEXT_SECONDARY),
-            );
-        });
-    });
+    let available_height = ui.available_height();
+    let row_height = 22.0;
 
-    ui.separator();
+    TableBuilder::new(ui)
+        .striped(true)
+        .resizable(false)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::exact(70.0))  // Price
+        .column(Column::exact(65.0))  // Volume
+        .column(Column::exact(55.0))  // Delta
+        .column(Column::exact(35.0))  // Bars
+        .column(Column::remainder())  // Strength (bar + number)
+        .min_scrolled_height(0.0)
+        .max_scroll_height(available_height)
+        .header(18.0, |mut header| {
+            header.col(|ui| {
+                ui.label(
+                    egui::RichText::new("Price")
+                        .monospace()
+                        .size(colors::FONT_TINY)
+                        .color(colors::TEXT_SECONDARY),
+                );
+            });
+            header.col(|ui| {
+                ui.label(
+                    egui::RichText::new("Volume")
+                        .monospace()
+                        .size(colors::FONT_TINY)
+                        .color(colors::TEXT_SECONDARY),
+                );
+            });
+            header.col(|ui| {
+                ui.label(
+                    egui::RichText::new("Delta")
+                        .monospace()
+                        .size(colors::FONT_TINY)
+                        .color(colors::TEXT_SECONDARY),
+                );
+            });
+            header.col(|ui| {
+                ui.label(
+                    egui::RichText::new("Bars")
+                        .monospace()
+                        .size(colors::FONT_TINY)
+                        .color(colors::TEXT_SECONDARY),
+                );
+            });
+            header.col(|ui| {
+                ui.label(
+                    egui::RichText::new("Strength")
+                        .monospace()
+                        .size(colors::FONT_TINY)
+                        .color(colors::TEXT_SECONDARY),
+                );
+            });
+        })
+        .body(|body| {
+            body.rows(row_height, clusters.len(), |mut row| {
+                let idx = row.index();
+                let cluster = &clusters[idx];
 
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for cluster in &clusters {
-                ui.horizontal(|ui| {
-                    let w = ui.available_width();
-                    ui.allocate_ui(egui::vec2(w * 0.2, 14.0), |ui| {
+                // Price column
+                row.col(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{:.2}", cluster.price))
+                            .monospace()
+                            .size(colors::FONT_SMALL)
+                            .color(colors::TEXT_PRIMARY),
+                    );
+                });
+
+                // Volume column
+                row.col(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{:.1}", cluster.total_volume))
+                            .monospace()
+                            .size(colors::FONT_SMALL)
+                            .color(colors::TEXT_PRIMARY),
+                    );
+                });
+
+                // Delta column (color-coded)
+                row.col(|ui| {
+                    let delta_color = if cluster.delta > 0.0 {
+                        colors::BULLISH
+                    } else if cluster.delta < 0.0 {
+                        colors::BEARISH
+                    } else {
+                        colors::TEXT_SECONDARY
+                    };
+                    let prefix = if cluster.delta > 0.0 { "+" } else { "" };
+                    ui.label(
+                        egui::RichText::new(format!("{}{:.1}", prefix, cluster.delta))
+                            .monospace()
+                            .size(colors::FONT_SMALL)
+                            .color(delta_color),
+                    );
+                });
+
+                // Bars column
+                row.col(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{}", cluster.bar_count))
+                            .monospace()
+                            .size(colors::FONT_SMALL)
+                            .color(colors::TEXT_PRIMARY),
+                    );
+                });
+
+                // Strength column: gradient bar + numeric value
+                row.col(|ui| {
+                    ui.horizontal(|ui| {
+                        let s_color = strength_color(cluster.strength);
+                        let bar_max_width = 60.0_f32;
+                        let bar_height = 10.0_f32;
+                        let fill_frac = (cluster.strength as f32 / 100.0).clamp(0.0, 1.0);
+
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(bar_max_width, bar_height),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter();
+
+                        // Bar background
+                        painter.rect_filled(
+                            rect,
+                            (bar_height / 2.0),
+                            colors::BG_BASE,
+                        );
+
+                        // Filled portion
+                        if fill_frac > 0.0 {
+                            let fill_rect = egui::Rect::from_min_size(
+                                rect.min,
+                                egui::vec2(rect.width() * fill_frac, rect.height()),
+                            );
+                            painter.rect_filled(
+                                fill_rect,
+                                (bar_height / 2.0),
+                                s_color,
+                            );
+                        }
+
+                        // Numeric label
                         ui.label(
-                            egui::RichText::new(format!("{:.2}", cluster.price))
-                                .monospace()
-                                .size(10.0)
-                                .color(colors::TEXT_PRIMARY),
-                        );
-                    });
-                    ui.allocate_ui(egui::vec2(w * 0.2, 14.0), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{:.1}", cluster.total_volume))
-                                .monospace()
-                                .size(10.0)
-                                .color(colors::TEXT_PRIMARY),
-                        );
-                    });
-                    ui.allocate_ui(egui::vec2(w * 0.15, 14.0), |ui| {
-                        let d_color = if cluster.delta > 0.0 {
-                            colors::BULLISH
-                        } else {
-                            colors::BEARISH
-                        };
-                        ui.colored_label(
-                            d_color,
-                            egui::RichText::new(format!("{:.1}", cluster.delta))
-                                .monospace()
-                                .size(10.0),
-                        );
-                    });
-                    ui.allocate_ui(egui::vec2(w * 0.15, 14.0), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{}", cluster.bar_count))
-                                .monospace()
-                                .size(10.0)
-                                .color(colors::TEXT_PRIMARY),
-                        );
-                    });
-                    ui.allocate_ui(egui::vec2(w * 0.2, 14.0), |ui| {
-                        let s_color = if cluster.strength > 70.0 {
-                            colors::BULLISH
-                        } else if cluster.strength > 40.0 {
-                            colors::ACCENT_PRIMARY
-                        } else {
-                            colors::TEXT_SECONDARY
-                        };
-                        ui.colored_label(
-                            s_color,
                             egui::RichText::new(format!("{:.0}", cluster.strength))
-                                .strong()
                                 .monospace()
-                                .size(10.0),
+                                .size(colors::FONT_SMALL)
+                                .strong()
+                                .color(s_color),
                         );
                     });
                 });
-            }
+            });
         });
 }

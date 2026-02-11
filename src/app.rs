@@ -227,7 +227,6 @@ impl eframe::App for MidasApp {
             .show(ctx, &mut tab_viewer);
 
         // ── Crosshair-only sync between panels ──
-        // Whichever panel the mouse moved in gets propagated to the other.
         if self.candle_chart_state.crosshair_pos != old_candle_cross {
             self.footprint_chart_state.crosshair_pos = self.candle_chart_state.crosshair_pos;
             self.heatmap_chart_state.crosshair_pos = self.candle_chart_state.crosshair_pos;
@@ -241,7 +240,6 @@ impl eframe::App for MidasApp {
 /// Tab viewer implementation for egui_dock.
 struct MidasTabViewer<'a> {
     snapshot: &'a ComputeSnapshot,
-    /// Completed bars + building bar combined for rendering.
     display_bars: Vec<crate::types::Bar>,
     candle_chart_state: &'a mut ChartState,
     footprint_chart_state: &'a mut ChartState,
@@ -282,12 +280,16 @@ impl TabViewer for MidasTabViewer<'_> {
                 );
             }
             PanelId::Footprint => {
+                let fp = &self.ui_state.panel_settings.footprint;
                 show_footprint_panel(
                     ui,
                     self.footprint_chart_state,
                     &self.snapshot.footprint_bars,
                     self.snapshot.building_footprint.as_ref(),
                     &mut self.ui_state.active_timeframe,
+                    fp.imbalance_ratio,
+                    fp.show_poc,
+                    fp.show_value_area,
                 );
             }
             PanelId::Cvd => {
@@ -310,6 +312,8 @@ impl TabViewer for MidasTabViewer<'_> {
                     self.snapshot.heatmap_tick_size,
                     self.snapshot.heatmap_bucket_ms,
                     &mut self.ui_state.active_timeframe,
+                    &mut self.ui_state.panel_settings.heatmap.opacity,
+                    &mut self.ui_state.panel_settings.heatmap.color_scheme,
                 );
             }
             PanelId::Dom => {
@@ -325,7 +329,8 @@ impl TabViewer for MidasTabViewer<'_> {
                     ui,
                     &self.snapshot.signals,
                     self.snapshot.regime,
-                    self.ui_state,
+                    &mut self.ui_state.active_signal_id,
+                    self.snapshot.last_update_ts,
                 );
             }
             PanelId::Planner => {

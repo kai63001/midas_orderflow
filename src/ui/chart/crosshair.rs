@@ -1,31 +1,24 @@
 #![allow(dead_code)]
 
-use eframe::egui::{self, FontId, Rect, Stroke};
+use eframe::egui::{self, CornerRadius, FontId, Rect, Stroke, StrokeKind};
 
 use crate::theme::colors;
 
 use super::chart_state::ChartState;
 
 /// Render crosshair lines through the current mouse position (or synced from another panel).
-///
-/// - If the mouse is in this panel: full crosshair with price + time labels.
-/// - If the mouse is in another panel but `ChartState.crosshair_pos` is set:
-///   synced crosshair lines only (no labels) for ATAS-style cross-panel sync.
 pub fn render_crosshair(
     painter: &egui::Painter,
     rect: Rect,
     state: &ChartState,
     mouse_pos: Option<egui::Pos2>,
 ) {
-    // Check if the mouse is physically in this panel.
     let mouse_in_panel = mouse_pos.is_some_and(|p| rect.contains(p));
 
     if mouse_in_panel {
-        // Full crosshair at the actual mouse position.
         let pos = mouse_pos.expect("checked above");
         render_full_crosshair(painter, rect, state, pos);
     } else if let Some((ts, price)) = state.crosshair_pos {
-        // Synced crosshair from another panel — just the lines, no labels.
         let x = state.ts_to_x(ts, rect);
         let y = state.price_to_y(price, rect);
         render_synced_crosshair(painter, rect, x, y);
@@ -33,11 +26,16 @@ pub fn render_crosshair(
 }
 
 /// Full crosshair with labels (when mouse is in this panel).
-fn render_full_crosshair(painter: &egui::Painter, rect: Rect, state: &ChartState, pos: egui::Pos2) {
-    let stroke = Stroke::new(0.75, colors::CROSSHAIR);
-    let label_bg = colors::BG_ELEVATED;
+fn render_full_crosshair(
+    painter: &egui::Painter,
+    rect: Rect,
+    state: &ChartState,
+    pos: egui::Pos2,
+) {
+    let stroke = Stroke::new(1.0, colors::CROSSHAIR);
+    let label_bg = egui::Color32::from_rgba_premultiplied(38, 38, 46, 220);
     let label_color = colors::TEXT_PRIMARY;
-    let font = FontId::monospace(10.0);
+    let font = FontId::monospace(colors::FONT_BODY);
 
     // Vertical crosshair line.
     painter.line_segment(
@@ -57,22 +55,27 @@ fn render_full_crosshair(painter: &egui::Painter, rect: Rect, state: &ChartState
         stroke,
     );
 
-    // Price label on the right edge.
+    // Price label on the right edge with pill shape.
     let price = state.y_to_price(pos.y, rect);
     let price_label = format!("{price:.2}");
-    let label_pos = egui::pos2(rect.right() - 2.0, pos.y);
 
     let galley = painter.layout_no_wrap(price_label.clone(), font.clone(), label_color);
     let label_rect = egui::Rect::from_min_size(
         egui::pos2(
-            rect.right() - galley.size().x - 6.0,
-            pos.y - galley.size().y * 0.5 - 2.0,
+            rect.right() - galley.size().x - 10.0,
+            pos.y - galley.size().y * 0.5 - 3.0,
         ),
-        egui::vec2(galley.size().x + 6.0, galley.size().y + 4.0),
+        egui::vec2(galley.size().x + 10.0, galley.size().y + 6.0),
     );
-    painter.rect_filled(label_rect, 2.0, label_bg);
+    painter.rect_filled(label_rect, CornerRadius::same(4), label_bg);
+    painter.rect_stroke(
+        label_rect,
+        CornerRadius::same(4),
+        Stroke::new(0.5, colors::BORDER),
+        StrokeKind::Outside,
+    );
     painter.text(
-        label_pos,
+        egui::pos2(rect.right() - 5.0, pos.y),
         egui::Align2::RIGHT_CENTER,
         price_label,
         font.clone(),
@@ -82,19 +85,24 @@ fn render_full_crosshair(painter: &egui::Painter, rect: Rect, state: &ChartState
     // Time label on the bottom edge.
     let ts = state.x_to_ts(pos.x, rect);
     let time_label = format_crosshair_time(ts);
-    let time_pos = egui::pos2(pos.x, rect.bottom() - 2.0);
 
     let time_galley = painter.layout_no_wrap(time_label.clone(), font.clone(), label_color);
     let time_rect = egui::Rect::from_min_size(
         egui::pos2(
-            pos.x - time_galley.size().x * 0.5 - 3.0,
-            rect.bottom() - time_galley.size().y - 6.0,
+            pos.x - time_galley.size().x * 0.5 - 5.0,
+            rect.bottom() - time_galley.size().y - 8.0,
         ),
-        egui::vec2(time_galley.size().x + 6.0, time_galley.size().y + 4.0),
+        egui::vec2(time_galley.size().x + 10.0, time_galley.size().y + 6.0),
     );
-    painter.rect_filled(time_rect, 2.0, label_bg);
+    painter.rect_filled(time_rect, CornerRadius::same(4), label_bg);
+    painter.rect_stroke(
+        time_rect,
+        CornerRadius::same(4),
+        Stroke::new(0.5, colors::BORDER),
+        StrokeKind::Outside,
+    );
     painter.text(
-        time_pos,
+        egui::pos2(pos.x, rect.bottom() - 5.0),
         egui::Align2::CENTER_BOTTOM,
         time_label,
         font,
@@ -106,7 +114,6 @@ fn render_full_crosshair(painter: &egui::Painter, rect: Rect, state: &ChartState
 fn render_synced_crosshair(painter: &egui::Painter, rect: Rect, x: f32, y: f32) {
     let stroke = Stroke::new(0.5, colors::CROSSHAIR);
 
-    // Only draw lines that are within the panel bounds.
     if x > rect.left() && x < rect.right() {
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],

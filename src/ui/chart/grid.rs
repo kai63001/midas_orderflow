@@ -8,25 +8,51 @@ use super::chart_state::ChartState;
 
 /// Render subtle grid lines (horizontal for price, vertical for time).
 pub fn render_grid(painter: &egui::Painter, rect: Rect, state: &ChartState) {
-    let stroke = Stroke::new(0.5, colors::GRID);
+    let stroke = Stroke::new(0.7, colors::GRID);
+    let micro_stroke = Stroke::new(0.35, colors::GRID);
     let label_color = colors::TEXT_DISABLED;
-    let font = FontId::monospace(9.0);
+    let font = FontId::monospace(colors::FONT_SMALL);
 
     // --- Horizontal (price) grid lines ---
     let price_step = nice_price_step(state.price_high - state.price_low, rect.height());
     if price_step > 0.0 {
-        // Start at the first tick-aligned price above price_low.
         let first = (state.price_low / price_step).ceil() * price_step;
         let mut price = first;
         while price < state.price_high {
             let y = state.price_to_y(price, rect);
-            if y > rect.top() && y < rect.bottom() {
+            if y > rect.top() + 10.0 && y < rect.bottom() - 10.0 {
                 painter.line_segment(
                     [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
                     stroke,
                 );
+                // Price label on left edge for reference.
+                painter.text(
+                    egui::pos2(rect.left() + 4.0, y - 1.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format_price(price),
+                    font.clone(),
+                    label_color,
+                );
             }
             price += price_step;
+        }
+
+        // Micro-grid (half-step, lower opacity).
+        let micro_step = price_step * 0.5;
+        let mut micro_price = (state.price_low / micro_step).ceil() * micro_step;
+        while micro_price < state.price_high {
+            // Only draw if not coinciding with main grid.
+            let remainder = (micro_price / price_step).fract().abs();
+            if remainder > 0.01 && remainder < 0.99 {
+                let y = state.price_to_y(micro_price, rect);
+                if y > rect.top() && y < rect.bottom() {
+                    painter.line_segment(
+                        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                        micro_stroke,
+                    );
+                }
+            }
+            micro_price += micro_step;
         }
     }
 
@@ -37,14 +63,14 @@ pub fn render_grid(painter: &egui::Painter, rect: Rect, state: &ChartState) {
         let mut ts = first_ts;
         while ts < state.visible_end_ts {
             let x = state.ts_to_x(ts, rect);
-            if x > rect.left() && x < rect.right() {
+            if x > rect.left() + 20.0 && x < rect.right() - 20.0 {
                 painter.line_segment(
                     [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                     stroke,
                 );
                 // Time label at the bottom edge.
                 painter.text(
-                    egui::pos2(x, rect.bottom() - 2.0),
+                    egui::pos2(x, rect.bottom() - 3.0),
                     egui::Align2::CENTER_BOTTOM,
                     format_time_label(ts),
                     font.clone(),
@@ -61,7 +87,6 @@ fn nice_price_step(price_range: f64, height_px: f32) -> f64 {
     if price_range <= 0.0 || height_px <= 0.0 {
         return 0.0;
     }
-    // Target about 6 grid lines.
     let raw = price_range / 6.0;
     nice_round(raw)
 }
@@ -71,10 +96,8 @@ fn nice_time_step(duration_ms: i64, width_px: f32) -> i64 {
     if duration_ms <= 0 || width_px <= 0.0 {
         return 0;
     }
-    // Target about 6 grid lines.
     let raw_ms = duration_ms as f64 / 6.0;
 
-    // Snap to common intervals (in ms).
     let candidates = [
         1_000,      // 1s
         5_000,      // 5s
@@ -94,7 +117,6 @@ fn nice_time_step(duration_ms: i64, width_px: f32) -> i64 {
             return c;
         }
     }
-    // Fallback: 1 day.
     86_400_000
 }
 
@@ -131,9 +153,8 @@ fn format_price(price: f64) -> String {
     }
 }
 
-/// Format a timestamp (ms) into a short time label (HH:MM or HH:MM:SS).
+/// Format a timestamp (ms) into a short time label.
 fn format_time_label(ts_ms: i64) -> String {
-    // Simple modular time-of-day formatting (UTC).
     let total_secs = (ts_ms / 1000) % 86400;
     let h = total_secs / 3600;
     let m = (total_secs % 3600) / 60;
