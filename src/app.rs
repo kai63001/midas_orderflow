@@ -15,8 +15,16 @@ use crate::ui::chart::ChartState;
 use crate::ui::hotkeys::handle_hotkeys;
 use crate::ui::layout::{PanelId, create_layout};
 use crate::ui::panels::{
-    candle_panel::show_candle_panel, cvd_panel::show_cvd_panel,
-    footprint_panel::show_footprint_panel, placeholder::show_placeholder,
+    absorption_panel::show_absorption_panel,
+    candle_panel::{CandlePanelOverlays, show_candle_panel},
+    cvd_panel::show_cvd_panel,
+    dom_panel::show_dom_panel,
+    footprint_panel::show_footprint_panel,
+    heatmap_panel::show_heatmap_panel,
+    planner_panel::show_planner_panel,
+    replay_panel::show_replay_panel,
+    settings_panel::show_settings_panel,
+    signals_panel::show_signals_panel,
     timesales_panel::show_timesales_panel,
 };
 use crate::ui::state::{LayoutPreset, UIState};
@@ -38,6 +46,7 @@ pub struct MidasApp {
     // Independent chart states (each panel has its own pan/zoom).
     candle_chart_state: ChartState,
     footprint_chart_state: ChartState,
+    heatmap_chart_state: ChartState,
 
     // Cached snapshot for the current frame (avoids repeated ArcSwap loads).
     frame_snapshot: Arc<ComputeSnapshot>,
@@ -63,6 +72,7 @@ impl MidasApp {
             dock_state,
             candle_chart_state: ChartState::default(),
             footprint_chart_state: ChartState::default(),
+            heatmap_chart_state: ChartState::default(),
             frame_snapshot,
         }
     }
@@ -119,7 +129,7 @@ impl eframe::App for MidasApp {
             fps: 1.0 / ctx.input(|i| i.predicted_dt),
             latency_ms,
             quality,
-            is_live: true,
+            is_live: !self.ui_state.replay_state.is_replay_mode,
             spread: snap.book_top.spread,
         };
 
@@ -141,7 +151,6 @@ impl eframe::App for MidasApp {
         // Footprint chart state.
         self.footprint_chart_state.follow_live();
         if self.footprint_chart_state.auto_scale_price {
-            // Combine completed + building footprint bars for auto-fit.
             let mut fp_bars: Vec<_> = snap.footprint_bars.clone();
             if let Some(building) = &snap.building_footprint {
                 fp_bars.push(building.clone());
@@ -150,6 +159,18 @@ impl eframe::App for MidasApp {
                 self.footprint_chart_state.auto_fit_footprint(&fp_bars);
             } else if !snap.recent_trades.is_empty() {
                 self.footprint_chart_state
+                    .auto_fit_trades(&snap.recent_trades);
+            }
+        }
+
+        // Heatmap chart state.
+        self.heatmap_chart_state.follow_live();
+        if self.heatmap_chart_state.auto_scale_price {
+            let active_bars = snap.bars_for(&active_tf);
+            if !active_bars.is_empty() {
+                self.heatmap_chart_state.auto_fit_price(active_bars);
+            } else if !snap.recent_trades.is_empty() {
+                self.heatmap_chart_state
                     .auto_fit_trades(&snap.recent_trades);
             }
         }
@@ -180,14 +201,18 @@ impl eframe::App for MidasApp {
 
         let candle_chart_state = &mut self.candle_chart_state;
         let footprint_chart_state = &mut self.footprint_chart_state;
+        let heatmap_chart_state = &mut self.heatmap_chart_state;
         let ui_state = &mut self.ui_state;
+        let config = &mut self.config;
 
         let mut tab_viewer = MidasTabViewer {
             snapshot: &snap,
             display_bars,
             candle_chart_state,
             footprint_chart_state,
+            heatmap_chart_state,
             ui_state,
+            config,
             last_price,
         };
 
@@ -205,8 +230,10 @@ impl eframe::App for MidasApp {
         // Whichever panel the mouse moved in gets propagated to the other.
         if self.candle_chart_state.crosshair_pos != old_candle_cross {
             self.footprint_chart_state.crosshair_pos = self.candle_chart_state.crosshair_pos;
+            self.heatmap_chart_state.crosshair_pos = self.candle_chart_state.crosshair_pos;
         } else if self.footprint_chart_state.crosshair_pos != old_fp_cross {
             self.candle_chart_state.crosshair_pos = self.footprint_chart_state.crosshair_pos;
+            self.heatmap_chart_state.crosshair_pos = self.footprint_chart_state.crosshair_pos;
         }
     }
 }
@@ -218,7 +245,9 @@ struct MidasTabViewer<'a> {
     display_bars: Vec<crate::types::Bar>,
     candle_chart_state: &'a mut ChartState,
     footprint_chart_state: &'a mut ChartState,
+    heatmap_chart_state: &'a mut ChartState,
     ui_state: &'a mut UIState,
+    config: &'a mut AppConfig,
     last_price: Option<f64>,
 }
 
@@ -232,6 +261,16 @@ impl TabViewer for MidasTabViewer<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
         match tab {
             PanelId::Candles => {
+                let overlays = CandlePanelOverlays {
+                    show_heatmap_overlay: self.ui_state.show_heatmap_overlay,
+                    heatmap_tiles: &self.snapshot.heatmap_tiles,
+                    heatmap_max_qty: self.snapshot.heatmap_max_qty,
+                    heatmap_tick_size: self.snapshot.heatmap_tick_size,
+                    heatmap_bucket_ms: self.snapshot.heatmap_bucket_ms,
+                    signals: &self.snapshot.signals,
+                    active_signal_id: self.ui_state.active_signal_id,
+                    trade_plan: self.ui_state.active_trade_plan.as_ref(),
+                };
                 show_candle_panel(
                     ui,
                     self.candle_chart_state,
@@ -239,6 +278,7 @@ impl TabViewer for MidasTabViewer<'_> {
                     self.snapshot.vwap,
                     self.last_price,
                     &mut self.ui_state.active_timeframe,
+                    Some(&overlays),
                 );
             }
             PanelId::Footprint => {
@@ -261,23 +301,49 @@ impl TabViewer for MidasTabViewer<'_> {
             PanelId::TimeSales => {
                 show_timesales_panel(ui, &self.snapshot.recent_trades);
             }
+            PanelId::Heatmap => {
+                show_heatmap_panel(
+                    ui,
+                    self.heatmap_chart_state,
+                    &self.snapshot.heatmap_tiles,
+                    self.snapshot.heatmap_max_qty,
+                    self.snapshot.heatmap_tick_size,
+                    self.snapshot.heatmap_bucket_ms,
+                    &mut self.ui_state.active_timeframe,
+                );
+            }
+            PanelId::Dom => {
+                show_dom_panel(
+                    ui,
+                    &self.snapshot.book_depth_bids,
+                    &self.snapshot.book_depth_asks,
+                    &self.snapshot.book_top,
+                );
+            }
             PanelId::Signals => {
-                show_placeholder(ui, "Signals");
+                show_signals_panel(
+                    ui,
+                    &self.snapshot.signals,
+                    self.snapshot.regime,
+                    self.ui_state,
+                );
             }
             PanelId::Planner => {
-                show_placeholder(ui, "Trade Planner");
-            }
-            PanelId::Heatmap => {
-                show_placeholder(ui, "Heatmap");
+                show_planner_panel(
+                    ui,
+                    self.ui_state.active_trade_plan.as_ref(),
+                    self.ui_state,
+                    &self.config.instrument.symbol,
+                );
             }
             PanelId::Absorption => {
-                show_placeholder(ui, "Absorption Lab");
+                show_absorption_panel(ui, &self.snapshot.footprint_bars);
             }
             PanelId::Replay => {
-                show_placeholder(ui, "Replay");
+                show_replay_panel(ui, &mut self.ui_state.replay_state);
             }
             PanelId::Settings => {
-                show_placeholder(ui, "Settings");
+                show_settings_panel(ui, self.config, &mut self.ui_state.panel_settings);
             }
         }
     }

@@ -115,6 +115,107 @@ pub fn render_last_price(painter: &egui::Painter, rect: Rect, state: &ChartState
     );
 }
 
+/// Render trade plan levels on the chart: entry zone, SL, TP1/TP2.
+pub fn render_plan_levels(
+    painter: &egui::Painter,
+    rect: Rect,
+    state: &ChartState,
+    plan: &crate::planner::suggestions::TradePlan,
+) {
+    let font = FontId::monospace(9.0);
+
+    // Entry zone (semi-transparent rectangle between ideal and worst).
+    let entry_y_ideal = state.price_to_y(plan.entry_zone.ideal, rect);
+    let entry_y_worst = state.price_to_y(plan.entry_zone.worst, rect);
+    let entry_top = entry_y_ideal.min(entry_y_worst);
+    let entry_bottom = entry_y_ideal.max(entry_y_worst);
+
+    if entry_bottom > rect.top() && entry_top < rect.bottom() {
+        let entry_rect = Rect::from_min_max(
+            egui::pos2(rect.left(), entry_top.max(rect.top())),
+            egui::pos2(rect.right(), entry_bottom.min(rect.bottom())),
+        );
+        painter.rect_filled(
+            entry_rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(240, 140, 20, 20),
+        );
+        painter.text(
+            egui::pos2(rect.left() + 4.0, entry_top.max(rect.top()) + 2.0),
+            egui::Align2::LEFT_TOP,
+            format!(
+                "ENTRY {:.2}–{:.2}",
+                plan.entry_zone.ideal, plan.entry_zone.worst
+            ),
+            font.clone(),
+            colors::ACCENT_PRIMARY,
+        );
+    }
+
+    // Stop loss (red dashed line).
+    let sl_y = state.price_to_y(plan.stop_loss.price, rect);
+    if sl_y > rect.top() && sl_y < rect.bottom() {
+        let dash_len = 6.0_f32;
+        let gap_len = 4.0_f32;
+        let stroke = Stroke::new(1.5, colors::BEARISH);
+        let mut x = rect.left();
+        while x < rect.right() {
+            let seg_end = (x + dash_len).min(rect.right());
+            painter.line_segment([egui::pos2(x, sl_y), egui::pos2(seg_end, sl_y)], stroke);
+            x += dash_len + gap_len;
+        }
+        painter.text(
+            egui::pos2(rect.left() + 4.0, sl_y - 2.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("SL {:.2}", plan.stop_loss.price),
+            font.clone(),
+            colors::BEARISH,
+        );
+    }
+
+    // TP1 (green line).
+    let tp1_y = state.price_to_y(plan.take_profit_1, rect);
+    if tp1_y > rect.top() && tp1_y < rect.bottom() {
+        painter.line_segment(
+            [
+                egui::pos2(rect.left(), tp1_y),
+                egui::pos2(rect.right(), tp1_y),
+            ],
+            Stroke::new(1.0, colors::BULLISH),
+        );
+        painter.text(
+            egui::pos2(rect.left() + 4.0, tp1_y - 2.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("TP1 {:.2}", plan.take_profit_1),
+            font.clone(),
+            colors::BULLISH,
+        );
+    }
+
+    // TP2 (green dashed line).
+    if let Some(tp2) = plan.take_profit_2 {
+        let tp2_y = state.price_to_y(tp2, rect);
+        if tp2_y > rect.top() && tp2_y < rect.bottom() {
+            let dash_len = 6.0_f32;
+            let gap_len = 4.0_f32;
+            let stroke = Stroke::new(1.0, colors::BULLISH);
+            let mut x = rect.left();
+            while x < rect.right() {
+                let seg_end = (x + dash_len).min(rect.right());
+                painter.line_segment([egui::pos2(x, tp2_y), egui::pos2(seg_end, tp2_y)], stroke);
+                x += dash_len + gap_len;
+            }
+            painter.text(
+                egui::pos2(rect.left() + 4.0, tp2_y - 2.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("TP2 {:.2}", tp2),
+                font,
+                colors::BULLISH,
+            );
+        }
+    }
+}
+
 /// Render signal markers at specific timestamps on the chart.
 ///
 /// Each marker is a small colored triangle/diamond above or below the bar.

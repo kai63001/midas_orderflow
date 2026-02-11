@@ -9,14 +9,19 @@ use crossbeam_channel::Receiver;
 use tracing;
 
 use crate::config::{AppConfig, Timeframe};
-use crate::types::{DataQualitySeverity, MarketEvent};
+use crate::signals::regime::Regime;
+use crate::types::{DataQualitySeverity, MarketEvent, Side};
 
 use super::bar_builder::{BarBuilder, BarBuilderConfig};
 use super::cvd::CvdTracker;
 use super::footprint::FootprintEngine;
+use super::heatmap::HeatmapEngine;
+use super::liquidity_map::{LevelTag, LiquidityMap};
 use super::order_book::OrderBook;
+use super::signal_manager::SignalManager;
 use super::snapshot::{BookTop, ComputeSnapshot, DataQualityStatus, TimeframeBars};
 use super::tape::TapeRecorder;
+use super::volume_profile::VolumeProfile;
 use super::vwap::VwapTracker;
 
 /// Maximum number of completed bars to retain per timeframe.
@@ -27,6 +32,12 @@ const MAX_CVD_HISTORY: usize = 50_000;
 
 /// Maximum number of footprint bars to retain.
 const MAX_FOOTPRINT_BARS: usize = 500;
+
+/// Number of book depth levels to include in snapshot per side.
+const BOOK_DEPTH_LEVELS: usize = 50;
+
+/// Maximum number of liquidity levels in snapshot.
+const MAX_LIQUIDITY_LEVELS: usize = 50;
 
 /// Spawn the compute thread, returning a shared handle to the latest snapshot.
 ///
@@ -51,6 +62,9 @@ pub fn spawn_compute_thread(
     let tick_size = config.instrument.tick_size;
     let cluster_size = config.footprint_cluster_ticks as f64 * tick_size;
     let tape_size = config.tape_size;
+    let signal_thresholds = config.signal_thresholds.clone();
+    let guardrail_config = config.guardrails.clone();
+    let symbol = config.instrument.symbol.clone();
 
     thread::Builder::new()
         .name("midas-compute".into())
@@ -82,7 +96,13 @@ pub fn spawn_compute_thread(
             let mut tape_recorder = TapeRecorder::new(tape_size);
             let mut data_quality = DataQualityStatus::Good;
 
-            tracing::info!("Compute thread started");
+            // New engines for full feature support.
+            let mut heatmap_engine = HeatmapEngine::new(tick_size, 1000, 3000);
+            let mut volume_profile = VolumeProfile::new(tick_size);
+            let mut liquidity_map = LiquidityMap::new(tick_size);
+            let mut signal_manager = SignalManager::new(guardrail_config);
+
+            tracing::info!("Compute thread started (full engine)");
 
             // ── Main event loop ──
             while let Ok(event) = rx.recv() {
@@ -111,7 +131,79 @@ pub fn spawn_compute_thread(
                                 // Footprint fires only on M5 bar completion.
                                 if tf == Timeframe::M5 {
                                     footprint_engine.on_bar_complete(&completed);
+
+                                    // Feed volume profile with completed M5 bar.
+                                    volume_profile.add_bar(&completed);
+
+                                    // Update liquidity map from volume profile.
+                                    if let Some(levels) = volume_profile.compute_levels() {
+                                        liquidity_map.update_level(
+                                            levels.poc,
+                                            85.0,
+                                            50.0,
+                                            LevelTag::Poc,
+                                            event_ts,
+                                        );
+                                        liquidity_map.update_level(
+                                            levels.vah,
+                                            70.0,
+                                            40.0,
+                                            LevelTag::Vah,
+                                            event_ts,
+                                        );
+                                        liquidity_map.update_level(
+                                            levels.val,
+                                            70.0,
+                                            40.0,
+                                            LevelTag::Val,
+                                            event_ts,
+                                        );
+                                        for &hvn in &levels.hvn {
+                                            liquidity_map.update_level(
+                                                hvn,
+                                                60.0,
+                                                35.0,
+                                                LevelTag::Hvn,
+                                                event_ts,
+                                            );
+                                        }
+                                        for &lvn in &levels.lvn {
+                                            liquidity_map.update_level(
+                                                lvn,
+                                                40.0,
+                                                20.0,
+                                                LevelTag::Lvn,
+                                                event_ts,
+                                            );
+                                        }
+                                    }
+
+                                    // Run signal evaluation on M5 bar completion.
+                                    let bars_5m = bars_storage
+                                        .get(&Timeframe::M5)
+                                        .map(|b| b.as_slice())
+                                        .unwrap_or(&[]);
+                                    let bars_1h = bars_storage
+                                        .get(&Timeframe::H1)
+                                        .map(|b| b.as_slice())
+                                        .unwrap_or(&[]);
+
+                                    let liq_pairs = liquidity_map.as_price_strength_pairs();
+
+                                    signal_manager.evaluate_on_bar_complete(
+                                        bars_5m,
+                                        bars_1h,
+                                        cvd_tracker.current(),
+                                        cvd_tracker.slope(20),
+                                        vwap_tracker.value(),
+                                        &liq_pairs,
+                                        tick_size,
+                                        event_ts,
+                                        &symbol,
+                                        &signal_thresholds,
+                                    );
                                 }
+
                                 bars.push(completed);
                                 if bars.len() > MAX_BARS {
                                     let excess = bars.len() - MAX_BARS;
@@ -123,10 +215,15 @@ pub fn spawn_compute_thread(
 
                     MarketEvent::BookSnapshot(ref snap) => {
                         order_book.apply_snapshot(snap);
+                        // Feed heatmap with full book snapshot.
+                        heatmap_engine.on_book_levels(snap.ts, Side::Bid, &snap.bids);
+                        heatmap_engine.on_book_levels(snap.ts, Side::Ask, &snap.asks);
                     }
 
                     MarketEvent::BookDelta(ref delta) => {
                         order_book.apply_delta(delta);
+                        // Feed heatmap with incremental delta.
+                        heatmap_engine.on_delta(delta);
                     }
 
                     MarketEvent::DataQuality(ref dq_event) => {
@@ -136,6 +233,7 @@ pub fn spawn_compute_thread(
                                 DataQualityStatus::Degraded(dq_event.message.clone())
                             }
                             DataQualitySeverity::Error => {
+                                signal_manager.on_data_quality_issue(event_ts);
                                 DataQualityStatus::Bad(dq_event.message.clone())
                             }
                         };
@@ -145,6 +243,12 @@ pub fn spawn_compute_thread(
                             "Data quality event"
                         );
                     }
+                }
+
+                // Periodic liquidity map decay (every ~100 events to avoid overhead).
+                // We use a simple modular check on timestamp.
+                if event_ts % 10_000 < 200 {
+                    liquidity_map.decay();
                 }
 
                 // ── Build and publish snapshot ──
@@ -169,6 +273,20 @@ pub fn spawn_compute_thread(
                     );
                 }
 
+                // Heatmap snapshot.
+                let (heatmap_tiles, heatmap_max_qty) = heatmap_engine.to_snapshot_tiles();
+
+                // Book depth.
+                let book_depth_bids = order_book.bids_depth(BOOK_DEPTH_LEVELS);
+                let book_depth_asks = order_book.asks_depth(BOOK_DEPTH_LEVELS);
+
+                // Liquidity levels.
+                let liquidity_levels: Vec<_> = liquidity_map
+                    .strongest_levels(MAX_LIQUIDITY_LEVELS)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+
                 let snapshot = ComputeSnapshot {
                     bars: snapshot_bars,
                     book_top,
@@ -180,6 +298,16 @@ pub fn spawn_compute_thread(
                     recent_trades: tape_recorder.to_vec(),
                     data_quality: data_quality.clone(),
                     last_update_ts: event_ts,
+                    heatmap_tiles,
+                    heatmap_max_qty,
+                    heatmap_tick_size: heatmap_engine.tick_size(),
+                    heatmap_bucket_ms: heatmap_engine.bucket_ms(),
+                    book_depth_bids,
+                    book_depth_asks,
+                    signals: signal_manager.active_signals().to_vec(),
+                    regime: signal_manager.current_regime(),
+                    volume_profile: volume_profile.compute_levels(),
+                    liquidity_levels,
                 };
 
                 handle_clone.store(Arc::new(snapshot));
@@ -245,6 +373,7 @@ mod tests {
         assert!((snap.cvd_current - 1.0).abs() < f64::EPSILON); // -1 (ask) + 2 (bid) = +1
         assert!(snap.vwap > 0.0);
         assert_eq!(snap.last_update_ts, 1_700_000_000_100);
+        assert_eq!(snap.regime, Regime::Balanced);
     }
 
     #[test]
@@ -268,6 +397,11 @@ mod tests {
         let ba = snap.book_top.best_ask.expect("best ask");
         assert!((ba.0 - 42_500.1).abs() < 1e-9);
         assert!(snap.book_top.spread.is_some());
+        // Should have book depth.
+        assert!(!snap.book_depth_bids.is_empty());
+        assert!(!snap.book_depth_asks.is_empty());
+        // Should have heatmap tiles from snapshot.
+        assert!(!snap.heatmap_tiles.is_empty());
     }
 
     #[test]
