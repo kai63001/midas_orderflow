@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use eframe::egui::{self, Color32, Rect, Stroke};
+use eframe::egui::{self, Rect, Stroke, StrokeKind};
 
 use crate::engine::snapshot::HeatmapSnapshotTile;
 use crate::ui::chart::chart_state::ChartState;
@@ -103,7 +103,7 @@ pub fn render_heatmap(
         // Sweep highlight (orange border).
         if tile.swept && settings.sweep_highlight && !is_dragging {
             let sweep_stroke = Stroke::new(1.5, sweep_color());
-            painter.rect_stroke(tile_rect, 0.0, sweep_stroke);
+            painter.rect_stroke(tile_rect, 0.0, sweep_stroke, StrokeKind::Outside);
         }
     }
 }

@@ -3,7 +3,7 @@
 use eframe::egui;
 
 use crate::config::Timeframe;
-use crate::engine::snapshot::{ComputeSnapshot, HeatmapSnapshotTile};
+use crate::engine::snapshot::HeatmapSnapshotTile;
 use crate::theme::colors;
 use crate::ui::chart::heatmap_renderer::{self, HeatmapRenderSettings};
 use crate::ui::chart::{ChartState, crosshair, grid, interaction, price_axis};

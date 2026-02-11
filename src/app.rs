@@ -329,9 +329,10 @@ impl TabViewer for MidasTabViewer<'_> {
                 );
             }
             PanelId::Planner => {
+                let plan = self.ui_state.active_trade_plan.clone();
                 show_planner_panel(
                     ui,
-                    self.ui_state.active_trade_plan.as_ref(),
+                    plan.as_ref(),
                     self.ui_state,
                     &self.config.instrument.symbol,
                 );

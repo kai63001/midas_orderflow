@@ -70,7 +70,7 @@ pub fn show_signals_panel(
                     ))
                     .inner_margin(egui::Margin::same(6))
                     .outer_margin(egui::Margin::symmetric(0, 2))
-                    .rounding(4.0)
+                    .corner_radius(4.0)
                     .fill(if is_selected {
                         egui::Color32::from_rgba_unmultiplied(240, 140, 20, 15)
                     } else {

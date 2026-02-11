@@ -9,7 +9,6 @@ use crossbeam_channel::Receiver;
 use tracing;
 
 use crate::config::{AppConfig, Timeframe};
-use crate::signals::regime::Regime;
 use crate::types::{DataQualitySeverity, MarketEvent, Side};
 
 use super::bar_builder::{BarBuilder, BarBuilderConfig};
@@ -122,20 +121,21 @@ pub fn spawn_compute_thread(
                         // 4. Update footprint (before bar complete, so it captures all trades)
                         footprint_engine.on_trade(trade);
 
-                        // 5. Update all bar builders — check for completion
+                        // 5. Update all bar builders — check for completion.
+                        // Track whether M5 completed so we can run signal evaluation
+                        // after releasing the mutable borrow on bars_storage.
+                        let mut m5_completed = false;
+
                         for tf in Timeframe::ALL_DISPLAY {
                             let builder = bar_builders.get_mut(&tf).expect("builder initialized");
                             let bars = bars_storage.get_mut(&tf).expect("bars initialized");
 
                             if let Some(completed) = builder.on_trade(trade) {
-                                // Footprint fires only on M5 bar completion.
+                                // Footprint + volume profile + liquidity map on M5 completion.
                                 if tf == Timeframe::M5 {
                                     footprint_engine.on_bar_complete(&completed);
-
-                                    // Feed volume profile with completed M5 bar.
                                     volume_profile.add_bar(&completed);
 
-                                    // Update liquidity map from volume profile.
                                     if let Some(levels) = volume_profile.compute_levels() {
                                         liquidity_map.update_level(
                                             levels.poc,
@@ -178,30 +178,7 @@ pub fn spawn_compute_thread(
                                         }
                                     }
 
-                                    // Run signal evaluation on M5 bar completion.
-                                    let bars_5m = bars_storage
-                                        .get(&Timeframe::M5)
-                                        .map(|b| b.as_slice())
-                                        .unwrap_or(&[]);
-                                    let bars_1h = bars_storage
-                                        .get(&Timeframe::H1)
-                                        .map(|b| b.as_slice())
-                                        .unwrap_or(&[]);
-
-                                    let liq_pairs = liquidity_map.as_price_strength_pairs();
-
-                                    signal_manager.evaluate_on_bar_complete(
-                                        bars_5m,
-                                        bars_1h,
-                                        cvd_tracker.current(),
-                                        cvd_tracker.slope(20),
-                                        vwap_tracker.value(),
-                                        &liq_pairs,
-                                        tick_size,
-                                        event_ts,
-                                        &symbol,
-                                        &signal_thresholds,
-                                    );
+                                    m5_completed = true;
                                 }
 
                                 bars.push(completed);
@@ -210,6 +187,34 @@ pub fn spawn_compute_thread(
                                     bars.drain(..excess);
                                 }
                             }
+                        }
+
+                        // Signal evaluation deferred to here so bars_storage
+                        // is no longer mutably borrowed.
+                        if m5_completed {
+                            let bars_5m = bars_storage
+                                .get(&Timeframe::M5)
+                                .map(|b| b.as_slice())
+                                .unwrap_or(&[]);
+                            let bars_1h = bars_storage
+                                .get(&Timeframe::H1)
+                                .map(|b| b.as_slice())
+                                .unwrap_or(&[]);
+
+                            let liq_pairs = liquidity_map.as_price_strength_pairs();
+
+                            signal_manager.evaluate_on_bar_complete(
+                                bars_5m,
+                                bars_1h,
+                                cvd_tracker.current(),
+                                cvd_tracker.slope(20),
+                                vwap_tracker.value(),
+                                &liq_pairs,
+                                tick_size,
+                                event_ts,
+                                &symbol,
+                                &signal_thresholds,
+                            );
                         }
                     }
 

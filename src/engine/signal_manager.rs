@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::config::{GuardrailConfig, SignalThresholds, Timeframe};
+use crate::config::{GuardrailConfig, SignalThresholds};
 use crate::signals::evaluators::breakout_accept::BreakoutAcceptEvaluator;
 use crate::signals::evaluators::sweep_reclaim::SweepReclaimEvaluator;
 use crate::signals::evaluators::trend_pullback::TrendPullbackEvaluator;

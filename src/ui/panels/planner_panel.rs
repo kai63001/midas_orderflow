@@ -95,7 +95,7 @@ pub fn show_planner_panel(
     egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, colors::BORDER))
         .inner_margin(egui::Margin::same(6))
-        .rounding(4.0)
+        .corner_radius(4.0)
         .fill(colors::BG_PANEL)
         .show(ui, |ui| {
             ui.label(
@@ -145,7 +145,7 @@ pub fn show_planner_panel(
     egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, colors::BEARISH))
         .inner_margin(egui::Margin::same(6))
-        .rounding(4.0)
+        .corner_radius(4.0)
         .fill(colors::BG_PANEL)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -183,7 +183,7 @@ pub fn show_planner_panel(
     egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, colors::BULLISH))
         .inner_margin(egui::Margin::same(6))
-        .rounding(4.0)
+        .corner_radius(4.0)
         .fill(colors::BG_PANEL)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -279,7 +279,7 @@ pub fn show_planner_panel(
                     .map(|tp2| format!(" | TP2: {:.2}", tp2))
                     .unwrap_or_default(),
             );
-            ui.output_mut(|o| o.copied_text = text);
+            ui.ctx().copy_text(text);
         }
         if ui.button(egui::RichText::new("EXPORT NOTE").monospace().size(10.0)).clicked() {
             let text = format!(
@@ -295,7 +295,7 @@ pub fn show_planner_panel(
                 plan.risk_reward,
                 plan.trailing_mode,
             );
-            ui.output_mut(|o| o.copied_text = text);
+            ui.ctx().copy_text(text);
         }
     });
 }
