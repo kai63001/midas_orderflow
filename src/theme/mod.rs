@@ -1,4 +1,5 @@
 pub mod colors;
+pub mod widgets;
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 

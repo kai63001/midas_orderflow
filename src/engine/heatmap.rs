@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::engine::snapshot::HeatmapSnapshotTile;
 use crate::types::{BookDelta, Side};
 
 /// A single heatmap tile representing resting liquidity at a price/time bucket.
@@ -13,6 +14,8 @@ pub struct HeatmapTile {
     pub update_count: u32,
     /// Whether this level was recently swept (qty dropped sharply).
     pub swept: bool,
+    /// How many consecutive time buckets this tick has appeared.
+    pub persistence_count: u32,
 }
 
 /// Time bucket index (quantized timestamp).
@@ -31,6 +34,8 @@ pub struct HeatmapEngine {
     prev_qty: BTreeMap<TickIndex, f64>,
     /// Maximum number of time buckets to retain.
     max_buckets: usize,
+    /// Track the last bucket we processed for persistence calculation.
+    last_bucket: i64,
 }
 
 impl HeatmapEngine {
@@ -41,7 +46,18 @@ impl HeatmapEngine {
             bucket_ms,
             prev_qty: BTreeMap::new(),
             max_buckets,
+            last_bucket: 0,
         }
+    }
+
+    /// Get the tick size.
+    pub fn tick_size(&self) -> f64 {
+        self.tick_size
+    }
+
+    /// Get bucket duration in ms.
+    pub fn bucket_ms(&self) -> i64 {
+        self.bucket_ms
     }
 
     /// Update a single price level from a book delta.
@@ -54,10 +70,35 @@ impl HeatmapEngine {
         // Sweep detection: qty dropped by more than 80%
         let swept = prev > 1.0 && delta.qty < prev * 0.2;
 
+        // Compute persistence: if this tick appeared in the previous bucket, increment.
+        let persistence = if bucket > self.last_bucket {
+            if let Some(prev_tiles) = self.tiles.get(&(bucket - 1)) {
+                if prev_tiles.contains_key(&tick) {
+                    let prev_p = prev_tiles
+                        .get(&tick)
+                        .map(|t| t.persistence_count)
+                        .unwrap_or(0);
+                    prev_p + 1
+                } else {
+                    1
+                }
+            } else {
+                1
+            }
+        } else {
+            // Same bucket — keep existing persistence.
+            self.tiles
+                .get(&bucket)
+                .and_then(|t| t.get(&tick))
+                .map(|t| t.persistence_count)
+                .unwrap_or(1)
+        };
+
         let time_tiles = self.tiles.entry(bucket).or_default();
         let tile = time_tiles.entry(tick).or_default();
         tile.cumulative_qty += delta.qty;
         tile.update_count += 1;
+        tile.persistence_count = persistence;
         if swept {
             tile.swept = true;
         }
@@ -68,6 +109,8 @@ impl HeatmapEngine {
         } else {
             self.prev_qty.remove(&tick);
         }
+
+        self.last_bucket = bucket;
 
         // Evict old buckets
         while self.tiles.len() > self.max_buckets {
@@ -85,6 +128,9 @@ impl HeatmapEngine {
             let tile = time_tiles.entry(tick).or_default();
             tile.cumulative_qty += qty;
             tile.update_count += 1;
+            if tile.persistence_count == 0 {
+                tile.persistence_count = 1;
+            }
 
             if qty > 0.0 {
                 self.prev_qty.insert(tick, qty);
@@ -131,6 +177,29 @@ impl HeatmapEngine {
             }
         }
         swept
+    }
+
+    /// Export all tiles as a flat Vec for snapshot transfer.
+    /// Returns (tiles, max_qty).
+    pub fn to_snapshot_tiles(&self) -> (Vec<HeatmapSnapshotTile>, f64) {
+        let mut flat = Vec::with_capacity(self.tiles.len() * 20);
+        let mut max_qty = 0.0_f64;
+
+        for (&bucket, tick_tiles) in &self.tiles {
+            for (&tick, tile) in tick_tiles {
+                max_qty = max_qty.max(tile.cumulative_qty);
+                flat.push(HeatmapSnapshotTile {
+                    time_bucket: bucket,
+                    tick_index: tick,
+                    cumulative_qty: tile.cumulative_qty,
+                    update_count: tile.update_count,
+                    persistence_count: tile.persistence_count,
+                    swept: tile.swept,
+                });
+            }
+        }
+
+        (flat, max_qty)
     }
 }
 
@@ -203,5 +272,53 @@ mod tests {
         }
 
         assert!(engine.tiles.len() <= 3);
+    }
+
+    #[test]
+    fn snapshot_export() {
+        let mut engine = HeatmapEngine::new(0.10, 1000, 100);
+
+        engine.on_delta(&BookDelta {
+            ts: 1_000,
+            side: Side::Bid,
+            price: 42_500.0,
+            qty: 5.0,
+        });
+        engine.on_delta(&BookDelta {
+            ts: 2_000,
+            side: Side::Ask,
+            price: 42_500.1,
+            qty: 3.0,
+        });
+
+        let (tiles, max_qty) = engine.to_snapshot_tiles();
+        assert!(!tiles.is_empty());
+        assert!(max_qty > 0.0);
+    }
+
+    #[test]
+    fn persistence_tracking() {
+        let mut engine = HeatmapEngine::new(0.10, 1000, 100);
+
+        // Bucket 1
+        engine.on_delta(&BookDelta {
+            ts: 1_000,
+            side: Side::Bid,
+            price: 42_500.0,
+            qty: 5.0,
+        });
+
+        // Bucket 2 — same tick, should increment persistence
+        engine.on_delta(&BookDelta {
+            ts: 2_000,
+            side: Side::Bid,
+            price: 42_500.0,
+            qty: 4.0,
+        });
+
+        let tick = (42_500.0_f64 / 0.10).round() as i64;
+        let tiles = engine.tiles_in_range(2, 2);
+        let tile = tiles[0].1.get(&tick).unwrap();
+        assert!(tile.persistence_count >= 2);
     }
 }

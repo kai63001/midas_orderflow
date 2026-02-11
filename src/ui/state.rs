@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::Timeframe;
+use crate::planner::suggestions::TradePlan;
+use crate::ui::panels::replay_panel::ReplayState;
+use crate::ui::panels::settings_panel::PanelSettings;
 
 /// Layout presets matching the three-tier UX defined in the spec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,14 @@ pub struct UIState {
     pub pinned_crosshair: Option<(i64, f64)>,
     /// Current planner linking mode.
     pub planner_mode: PlannerMode,
+    /// Generated trade plan for the active signal/crosshair.
+    pub active_trade_plan: Option<TradePlan>,
+    /// Whether the linked signal anchor is off-screen.
+    pub signal_anchor_offscreen: bool,
+    /// Replay panel state.
+    pub replay_state: ReplayState,
+    /// Panel-specific visual settings.
+    pub panel_settings: PanelSettings,
 }
 
 impl Default for UIState {
@@ -72,6 +83,10 @@ impl Default for UIState {
             active_signal_id: None,
             pinned_crosshair: None,
             planner_mode: PlannerMode::ManualFromCrosshair,
+            active_trade_plan: None,
+            signal_anchor_offscreen: false,
+            replay_state: ReplayState::default(),
+            panel_settings: PanelSettings::default(),
         }
     }
 }

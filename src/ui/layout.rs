@@ -13,6 +13,7 @@ pub enum PanelId {
     Cvd,
     TimeSales,
     Heatmap,
+    Dom,
     Signals,
     Planner,
     Absorption,
@@ -29,6 +30,7 @@ impl PanelId {
             Self::Cvd => "CVD",
             Self::TimeSales => "Time & Sales",
             Self::Heatmap => "Heatmap",
+            Self::Dom => "DOM",
             Self::Signals => "Signals",
             Self::Planner => "Trade Planner",
             Self::Absorption => "Absorption Lab",
@@ -100,8 +102,8 @@ fn create_deep_dive_layout() -> DockState<PanelId> {
         ],
     );
 
-    // Split top area: candles+footprint left (70%), heatmap right (30%).
-    let [left, _right] = surface.split_right(top, 0.70, vec![PanelId::Heatmap]);
+    // Split top area: candles+footprint left (70%), heatmap+DOM right (30%).
+    let [left, _right] = surface.split_right(top, 0.70, vec![PanelId::Heatmap, PanelId::Dom]);
 
     // Split the left portion vertically: candles top, footprint bottom.
     let [_candles, _footprint] = surface.split_below(left, 0.60, vec![PanelId::Footprint]);

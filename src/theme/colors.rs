@@ -66,3 +66,31 @@ pub const QUALITY_GOOD: Color32 = Color32::from_rgb(50, 195, 120);
 pub const QUALITY_DEGRADED: Color32 = Color32::from_rgb(235, 180, 50);
 /// Quality BAD.
 pub const QUALITY_BAD: Color32 = Color32::from_rgb(220, 65, 65);
+
+// --- Extended Palette ---
+/// Alternating row background for tables.
+pub const BG_ROW_ALT: Color32 = Color32::from_rgb(26, 26, 32);
+/// Subtle orange glow for selected/highlighted items.
+pub const BG_HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(245, 145, 50, 20);
+/// Subtle separator / lighter border.
+pub const BORDER_LIGHT: Color32 = Color32::from_rgb(45, 45, 55);
+/// Bullish dim (low-alpha for volume bar backgrounds).
+pub const BULLISH_DIM: Color32 = Color32::from_rgba_premultiplied(30, 130, 75, 50);
+/// Bearish dim (low-alpha for volume bar backgrounds).
+pub const BEARISH_DIM: Color32 = Color32::from_rgba_premultiplied(160, 45, 55, 50);
+/// Bullish bright (for whale trades / strong highlights).
+pub const BULLISH_BRIGHT: Color32 = Color32::from_rgb(60, 230, 140);
+/// Bearish bright (for whale trades / strong highlights).
+pub const BEARISH_BRIGHT: Color32 = Color32::from_rgb(255, 75, 90);
+
+// --- Font Size Constants ---
+pub const FONT_TITLE: f32 = 16.0;
+pub const FONT_HEADER: f32 = 13.0;
+pub const FONT_BODY: f32 = 11.0;
+pub const FONT_SMALL: f32 = 10.0;
+pub const FONT_TINY: f32 = 9.0;
+
+// --- Spacing Constants ---
+pub const PANEL_PADDING: f32 = 8.0;
+pub const SECTION_GAP: f32 = 12.0;
+pub const ITEM_GAP: f32 = 4.0;

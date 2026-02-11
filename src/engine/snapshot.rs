@@ -3,6 +3,10 @@
 use std::collections::HashMap;
 
 use crate::config::Timeframe;
+use crate::engine::liquidity_map::LiquidityLevel;
+use crate::engine::volume_profile::ProfileLevels;
+use crate::signals::regime::Regime;
+use crate::signals::signal_types::Signal;
 use crate::types::{Bar, Trade};
 
 use super::footprint::FootprintBar;
@@ -51,6 +55,17 @@ pub struct TimeframeBars {
     pub building: Option<Bar>,
 }
 
+/// Flattened heatmap tile for efficient snapshot transfer.
+#[derive(Debug, Clone, Copy)]
+pub struct HeatmapSnapshotTile {
+    pub time_bucket: i64,
+    pub tick_index: i64,
+    pub cumulative_qty: f64,
+    pub update_count: u32,
+    pub persistence_count: u32,
+    pub swept: bool,
+}
+
 /// Immutable snapshot of all computed state, sent to the UI thread.
 ///
 /// The compute thread builds a new `ComputeSnapshot` after processing each event
@@ -77,6 +92,28 @@ pub struct ComputeSnapshot {
     pub data_quality: DataQualityStatus,
     /// Timestamp (ms) of the last event that updated this snapshot.
     pub last_update_ts: i64,
+
+    // ── New fields for full feature support ──
+    /// Flattened heatmap tiles for rendering.
+    pub heatmap_tiles: Vec<HeatmapSnapshotTile>,
+    /// Max quantity across all heatmap tiles (for color normalization).
+    pub heatmap_max_qty: f64,
+    /// Tick size used for heatmap tile mapping.
+    pub heatmap_tick_size: f64,
+    /// Heatmap time bucket duration in ms.
+    pub heatmap_bucket_ms: i64,
+    /// Order book depth — top bid levels (price, qty), sorted descending by price.
+    pub book_depth_bids: Vec<(f64, f64)>,
+    /// Order book depth — top ask levels (price, qty), sorted ascending by price.
+    pub book_depth_asks: Vec<(f64, f64)>,
+    /// Active (non-expired) signals from signal manager.
+    pub signals: Vec<Signal>,
+    /// Current market regime detected from 1H bars.
+    pub regime: Regime,
+    /// Volume profile key levels (POC, VAH, VAL, HVN, LVN).
+    pub volume_profile: Option<ProfileLevels>,
+    /// Top liquidity levels sorted by strength.
+    pub liquidity_levels: Vec<LiquidityLevel>,
 }
 
 impl ComputeSnapshot {
@@ -112,6 +149,16 @@ impl Default for ComputeSnapshot {
             recent_trades: Vec::new(),
             data_quality: DataQualityStatus::Good,
             last_update_ts: 0,
+            heatmap_tiles: Vec::new(),
+            heatmap_max_qty: 0.0,
+            heatmap_tick_size: 0.10,
+            heatmap_bucket_ms: 1000,
+            book_depth_bids: Vec::new(),
+            book_depth_asks: Vec::new(),
+            signals: Vec::new(),
+            regime: Regime::Balanced,
+            volume_profile: None,
+            liquidity_levels: Vec::new(),
         }
     }
 }

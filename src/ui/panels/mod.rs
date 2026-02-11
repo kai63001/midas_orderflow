@@ -1,5 +1,12 @@
+pub mod absorption_panel;
 pub mod candle_panel;
 pub mod cvd_panel;
+pub mod dom_panel;
 pub mod footprint_panel;
+pub mod heatmap_panel;
 pub mod placeholder;
+pub mod planner_panel;
+pub mod replay_panel;
+pub mod settings_panel;
+pub mod signals_panel;
 pub mod timesales_panel;
